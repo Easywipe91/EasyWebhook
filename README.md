@@ -19,4 +19,4 @@ Danach im Katalog „EasyWebhook“ installieren, Jellyfin neu starten, unter Pl
 
 ## Release
 
-GitHub → Actions → Build → „Run workflow“, Version eintragen (z. B. `1.0.0`). Der Workflow baut die ZIP, legt ein Release an und trägt es in `manifest.json` ein.
+Für ein Release die Zahl in `VERSION` erhöhen und auf `main` pushen. GitHub Actions baut die ZIP, legt das Release an und trägt es in `manifest.json` ein.
