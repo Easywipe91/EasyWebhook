@@ -37,7 +37,8 @@ public sealed class DiscordClient
         _log = log;
     }
 
-    public async Task SendAsync(PluginConfiguration config, DiscordMessage message)
+    /// <summary>Sendet an Discord. Rückgabe: Erfolg + kurze Info für Log/Testknopf.</summary>
+    public async Task<(bool Ok, string Info)> SendAsync(PluginConfiguration config, DiscordMessage message)
     {
         byte[]? posterBytes = null;
         string? posterName = null;
@@ -91,7 +92,8 @@ public sealed class DiscordClient
 
             if (response.IsSuccessStatusCode)
             {
-                return;
+                _log.LogInformation("EasyWebhook: an Discord gesendet: {Title}", message.Title);
+                return (true, "Gesendet");
             }
 
             if (response.StatusCode == HttpStatusCode.TooManyRequests && attempt == 0)
@@ -103,7 +105,9 @@ public sealed class DiscordClient
 
             var body = await response.Content.ReadAsStringAsync().ConfigureAwait(false);
             _log.LogWarning("EasyWebhook: Discord antwortete {Status}: {Body}", (int)response.StatusCode, body);
-            return;
+            return (false, $"Discord antwortete {(int)response.StatusCode}: {body}");
         }
+
+        return (false, "Discord: zu viele Anfragen, später erneut versuchen");
     }
 }

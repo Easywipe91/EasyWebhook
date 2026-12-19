@@ -44,8 +44,14 @@ public sealed class NotificationService : IHostedService, IDisposable
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _library.ItemAdded += OnItemAdded;
+        var url = Plugin.Instance?.Configuration?.WebhookUrl;
+        _log.LogInformation(
+            "EasyWebhook: gestartet, wartet auf neue Medien (Webhook-URL {State})",
+            string.IsNullOrWhiteSpace(url) ? "FEHLT" : "eingetragen");
         return Task.CompletedTask;
     }
+
+    private bool _warnedNoUrl;
 
     public Task StopAsync(CancellationToken cancellationToken)
     {
@@ -66,6 +72,12 @@ public sealed class NotificationService : IHostedService, IDisposable
             var config = Plugin.Instance?.Configuration;
             if (config is null || string.IsNullOrWhiteSpace(config.WebhookUrl))
             {
+                if (!_warnedNoUrl)
+                {
+                    _warnedNoUrl = true;
+                    _log.LogWarning("EasyWebhook: neues Item erkannt, aber keine Webhook-URL eingetragen – nichts wird gesendet");
+                }
+
                 return;
             }
 
@@ -99,6 +111,11 @@ public sealed class NotificationService : IHostedService, IDisposable
                 }
 
                 var delay = TimeSpan.FromSeconds(Math.Clamp(config.QuietSeconds, 5, 3600));
+                _log.LogInformation(
+                    "EasyWebhook: neu erkannt: {Type} '{Name}' – gesendet wird, wenn {Seconds} s lang nichts mehr dazukommt",
+                    item.GetType().Name,
+                    item.Name,
+                    (int)delay.TotalSeconds);
                 if (_timer is null)
                 {
                     _timer = new Timer(_ => _ = FlushAsync(), null, delay, Timeout.InfiniteTimeSpan);
@@ -145,12 +162,18 @@ public sealed class NotificationService : IHostedService, IDisposable
             return;
         }
 
+        _log.LogInformation("EasyWebhook: sende jetzt ({Series} Serie(n), {Movies} Film(e))", series.Count, movies.Count);
+
         foreach (var (seriesId, batch) in series)
         {
             try
             {
                 var message = BuildSeriesMessage(seriesId, batch, config);
-                if (message is not null)
+                if (message is null)
+                {
+                    _log.LogInformation("EasyWebhook: für Serie {Id} nichts zu melden (Serie nicht gefunden oder keine neuen Folgen)", seriesId);
+                }
+                else
                 {
                     await _discord.SendAsync(config, message).ConfigureAwait(false);
                     await Task.Delay(1000).ConfigureAwait(false);

@@ -35,6 +35,10 @@
                 <button is="emby-button" type="submit" class="raised button-submit block">
                     <span>Speichern</span>
                 </button>
+                <button is="emby-button" type="button" id="EasyWebhookTest" class="raised block">
+                    <span>Testnachricht senden</span>
+                </button>
+                <div class="fieldDescription">Schickt eine Testnachricht mit der gespeicherten URL an Discord.</div>
             </form>
         </div>
     </div>
@@ -53,6 +57,13 @@
                     document.querySelector('#NotifyMovies').checked = c.NotifyMovies !== false;
                     Dashboard.hideLoadingMsg();
                 });
+            });
+
+            document.querySelector('#EasyWebhookTest').addEventListener('click', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.ajax({ type: 'POST', url: ApiClient.getUrl('EasyWebhook/Test'), dataType: 'json' })
+                    .then(function (r) { Dashboard.hideLoadingMsg(); Dashboard.alert(r.message); },
+                          function () { Dashboard.hideLoadingMsg(); Dashboard.alert('Test fehlgeschlagen – siehe Jellyfin-Log.'); });
             });
 
             document.querySelector('#EasyWebhookConfigForm').addEventListener('submit', function (e) {
