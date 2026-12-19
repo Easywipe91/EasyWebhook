@@ -1,0 +1,11 @@
+[
+  {
+    "guid": "36b3a8a0-8f02-42e9-aab4-005b710015f2",
+    "name": "EasyWebhook",
+    "description": "Schickt gruppierte Discord-Nachrichten: neue Serie, neue Staffel oder neue Folgen, ohne Spam bei großen Importen.",
+    "overview": "Gruppierte Discord-Benachrichtigungen für neue Medien.",
+    "owner": "Easywipe91",
+    "category": "Notifications",
+    "versions": []
+  }
+]

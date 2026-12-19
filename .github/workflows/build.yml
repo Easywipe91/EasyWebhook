@@ -1,0 +1,66 @@
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref_type == 'tag' && 'main' || github.ref }}
+          fetch-depth: 0
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Version bestimmen
+        id: ver
+        run: |
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            echo "version=${GITHUB_REF_NAME#v}.0" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=1.0.0.0" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Build
+        run: >
+          dotnet publish Jellyfin.Plugin.EasyWebhook/Jellyfin.Plugin.EasyWebhook.csproj
+          -c Release -o out
+          -p:Version=${{ steps.ver.outputs.version }}
+          -p:AssemblyVersion=${{ steps.ver.outputs.version }}
+          -p:FileVersion=${{ steps.ver.outputs.version }}
+
+      - name: ZIP erstellen
+        run: |
+          mkdir pkg
+          cp out/Jellyfin.Plugin.EasyWebhook.dll pkg/
+          cd pkg && zip -r ../easywebhook_${{ steps.ver.outputs.version }}.zip . && cd ..
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: easywebhook
+          path: easywebhook_${{ steps.ver.outputs.version }}.zip
+
+      - name: Release und Manifest (nur bei Tag)
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          V=${{ steps.ver.outputs.version }}
+          ZIP=easywebhook_${V}.zip
+          gh release create "${GITHUB_REF_NAME}" "$ZIP" --title "EasyWebhook ${GITHUB_REF_NAME}" --notes "Plugin-Build ${V}"
+          python3 .github/scripts/update_manifest.py "$V" "$ZIP" "https://github.com/${GITHUB_REPOSITORY}/releases/download/${GITHUB_REF_NAME}/${ZIP}"
+          git config user.name "github-actions"
+          git config user.email "actions@github.com"
+          git add manifest.json
+          git commit -m "Manifest für ${V}"
+          git push origin HEAD:main

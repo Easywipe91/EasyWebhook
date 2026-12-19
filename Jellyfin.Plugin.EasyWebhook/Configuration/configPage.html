@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="utf-8">
+    <title>EasyWebhook</title>
+</head>
+<body>
+<div id="EasyWebhookConfigPage" data-role="page" class="page type-interior pluginConfigurationPage" data-require="emby-input,emby-button,emby-checkbox">
+    <div data-role="content">
+        <div class="content-primary">
+            <h2>EasyWebhook</h2>
+            <form id="EasyWebhookConfigForm">
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="WebhookUrl">Discord-Webhook-URL</label>
+                    <input id="WebhookUrl" type="text" is="emby-input" />
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="BotName">Absendername</label>
+                    <input id="BotName" type="text" is="emby-input" />
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="QuietSeconds">Ruhezeit in Sekunden (5 bis 3600)</label>
+                    <input id="QuietSeconds" type="number" min="5" max="3600" is="emby-input" />
+                    <div class="fieldDescription">Erst wenn so lange nichts Neues dazukommt, wird gesendet. Verhindert Spam bei großen Importen.</div>
+                </div>
+                <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MaxOverviewLength">Maximale Länge der Handlung</label>
+                    <input id="MaxOverviewLength" type="number" min="50" max="1500" is="emby-input" />
+                </div>
+                <label class="checkboxContainer">
+                    <input id="NotifyMovies" type="checkbox" is="emby-checkbox" />
+                    <span>Neue Filme melden</span>
+                </label>
+                <br />
+                <button is="emby-button" type="submit" class="raised button-submit block">
+                    <span>Speichern</span>
+                </button>
+            </form>
+        </div>
+    </div>
+    <script type="text/javascript">
+        (function () {
+            var pluginId = '36b3a8a0-8f02-42e9-aab4-005b710015f2';
+            var page = document.querySelector('#EasyWebhookConfigPage');
+
+            page.addEventListener('pageshow', function () {
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                    document.querySelector('#WebhookUrl').value = c.WebhookUrl || '';
+                    document.querySelector('#BotName').value = c.BotName || 'Jellyfin';
+                    document.querySelector('#QuietSeconds').value = c.QuietSeconds || 120;
+                    document.querySelector('#MaxOverviewLength').value = c.MaxOverviewLength || 350;
+                    document.querySelector('#NotifyMovies').checked = c.NotifyMovies !== false;
+                    Dashboard.hideLoadingMsg();
+                });
+            });
+
+            document.querySelector('#EasyWebhookConfigForm').addEventListener('submit', function (e) {
+                e.preventDefault();
+                Dashboard.showLoadingMsg();
+                ApiClient.getPluginConfiguration(pluginId).then(function (c) {
+                    c.WebhookUrl = document.querySelector('#WebhookUrl').value.trim();
+                    c.BotName = document.querySelector('#BotName').value.trim() || 'Jellyfin';
+                    c.QuietSeconds = parseInt(document.querySelector('#QuietSeconds').value, 10) || 120;
+                    c.MaxOverviewLength = parseInt(document.querySelector('#MaxOverviewLength').value, 10) || 350;
+                    c.NotifyMovies = document.querySelector('#NotifyMovies').checked;
+                    ApiClient.updatePluginConfiguration(pluginId, c).then(Dashboard.processPluginConfigurationUpdateResult);
+                });
+                return false;
+            });
+        })();
+    </script>
+</div>
+</body>
+</html>
