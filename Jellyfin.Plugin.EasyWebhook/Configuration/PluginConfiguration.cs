@@ -7,6 +7,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Discord-Webhook-URL.</summary>
     public string WebhookUrl { get; set; } = string.Empty;
 
+    /// <summary>Adresse des Jellyfin-Servers für Links/Knopf (leer = ohne Link).</summary>
+    public string ServerUrl { get; set; } = string.Empty;
+
     /// <summary>Anzeigename des Absenders in Discord.</summary>
     public string BotName { get; set; } = "Jellyfin";
 

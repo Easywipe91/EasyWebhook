@@ -16,10 +16,7 @@ namespace Jellyfin.Plugin.EasyWebhook;
 /// </summary>
 public sealed class NotificationService : IHostedService, IDisposable
 {
-    private const int ColorSeries = 0x5865F2;
-    private const int ColorSeason = 0x00A4DC;
-    private const int ColorEpisodes = 0x57F287;
-    private const int ColorMovie = 0xFEE75C;
+    private const int JellyfinPurple = 0xAA5CC3;
 
     private readonly ILibraryManager _library;
     private readonly DiscordClient _discord;
@@ -206,83 +203,104 @@ public sealed class NotificationService : IHostedService, IDisposable
             return null;
         }
 
-        var poster = series.GetImagePath(ImageType.Primary, 0);
+        var name = series.Name + (series.ProductionYear is int y ? $" ({y})" : string.Empty);
+        var message = NewMessage(series, config);
+        message.Title = name;
+
+        var query = new InternalItemsQuery { AncestorIds = new[] { series.Id }, IsVirtualItem = false };
 
         if (batch.SeriesAdded)
         {
-            var query = new InternalItemsQuery
-            {
-                AncestorIds = new[] { series.Id },
-                IsVirtualItem = false
-            };
-
             query.IncludeItemTypes = new[] { BaseItemKind.Season };
             var seasonCount = _library.GetItemList(query).Count;
             query.IncludeItemTypes = new[] { BaseItemKind.Episode };
             var episodeCount = _library.GetItemList(query).Count;
 
-            var message = new DiscordMessage
-            {
-                Title = $"Neue Serie: {series.Name}" + (series.ProductionYear is int y ? $" ({y})" : string.Empty),
-                Description = Shorten(series.Overview, config.MaxOverviewLength),
-                Color = ColorSeries,
-                PosterPath = poster
-            };
-
-            message.Fields.Add(("Staffeln", seasonCount.ToString(CultureInfo.InvariantCulture), true));
-            message.Fields.Add(("Folgen", episodeCount.ToString(CultureInfo.InvariantCulture), true));
+            message.Author = "🆕 Neue Serie in der Bibliothek";
+            message.Description = Shorten(series.Overview, config.MaxOverviewLength);
+            message.Fields.Add(("📚 Staffeln", seasonCount.ToString(CultureInfo.InvariantCulture), true));
+            message.Fields.Add(("🎞️ Folgen", episodeCount.ToString(CultureInfo.InvariantCulture), true));
             AddRatingAndGenres(message, series);
             return message;
         }
 
-        // Neue Staffeln: nur Titel + Cover. Folgen dieser Staffeln werden nicht einzeln aufgelistet.
         var newSeasons = new SortedSet<int>(batch.NewSeasons);
-
-        var remainingEpisodes = batch.Episodes
-            .Where(kv => !newSeasons.Contains(kv.Key))
-            .OrderBy(kv => kv.Key)
-            .ToList();
-
-        var result = new DiscordMessage { PosterPath = poster };
-
-        if (newSeasons.Count > 0)
-        {
-            var seasonText = newSeasons.Count == 1
-                ? $"Staffel {newSeasons.First()} wurde ergänzt"
-                : $"Staffeln {string.Join(", ", newSeasons)} wurden ergänzt";
-            result.Title = $"{series.Name}: {seasonText}";
-            result.Color = ColorSeason;
-        }
-        else
-        {
-            result.Title = $"{series.Name}: neue Folgen";
-            result.Color = ColorEpisodes;
-        }
-
-        if (remainingEpisodes.Count > 0)
-        {
-            result.Description = DescribeEpisodes(remainingEpisodes);
-        }
-
-        if (newSeasons.Count == 0 && remainingEpisodes.Count == 0)
+        var episodes = batch.Episodes.OrderBy(kv => kv.Key).ToList();
+        var episodeTotal = episodes.Sum(kv => kv.Value.Count);
+        if (newSeasons.Count == 0 && episodeTotal == 0)
         {
             return null;
         }
 
-        return result;
+        if (newSeasons.Count > 0)
+        {
+            message.Author = newSeasons.Count == 1 ? $"📀 Staffel {newSeasons.First()} wurde ergänzt" : $"📀 Staffeln {string.Join(", ", newSeasons)} wurden ergänzt";
+
+            // Handlung der (neuesten) neuen Staffel, sonst die der Serie
+            query.IncludeItemTypes = new[] { BaseItemKind.Season };
+            var season = _library.GetItemList(query).OfType<Season>()
+                .Where(x => x.IndexNumber is int n && newSeasons.Contains(n))
+                .OrderByDescending(x => x.IndexNumber)
+                .FirstOrDefault();
+            message.Description = Shorten(season?.Overview, config.MaxOverviewLength) ?? Shorten(series.Overview, config.MaxOverviewLength);
+            if (season is not null && File.Exists(season.GetImagePath(ImageType.Primary, 0) ?? string.Empty))
+            {
+                message.PosterPath = season.GetImagePath(ImageType.Primary, 0);
+            }
+        }
+        else
+        {
+            message.Author = episodeTotal == 1 ? "▶️ Neue Folge" : $"▶️ {episodeTotal} neue Folgen";
+            message.Description = episodeTotal <= 3
+                ? DescribeEpisodes(episodes)
+                : Shorten(series.Overview, config.MaxOverviewLength);
+        }
+
+        if (episodeTotal > 0)
+        {
+            message.Fields.Add(("🎞️ Folgen", episodeTotal <= 3 && newSeasons.Count == 0
+                ? episodeTotal.ToString(CultureInfo.InvariantCulture)
+                : DescribeEpisodes(episodes), episodeTotal <= 3));
+        }
+
+        AddRatingAndGenres(message, series);
+        return message;
     }
 
     private DiscordMessage BuildMovieMessage(Movie movie, Configuration.PluginConfiguration config)
     {
-        var message = new DiscordMessage
+        var message = NewMessage(movie, config);
+        message.Author = "🎬 Neuer Film in der Bibliothek";
+        message.Title = movie.Name + (movie.ProductionYear is int y ? $" ({y})" : string.Empty);
+        message.Description = Shorten(movie.Overview, config.MaxOverviewLength);
+        if (movie.RunTimeTicks is long ticks && ticks > 0)
         {
-            Title = $"Neuer Film: {movie.Name}" + (movie.ProductionYear is int y ? $" ({y})" : string.Empty),
-            Description = Shorten(movie.Overview, config.MaxOverviewLength),
-            Color = ColorMovie,
-            PosterPath = movie.GetImagePath(ImageType.Primary, 0)
-        };
+            var mins = (int)TimeSpan.FromTicks(ticks).TotalMinutes;
+            message.Fields.Add(("⏱️ Laufzeit", $"{mins / 60} h {mins % 60:00} min", true));
+        }
 
         AddRatingAndGenres(message, movie);
+        return message;
+    }
+
+    /// <summary>Grundgerüst wie die Twitch-Benachrichtigungen: Farbe, Cover, Hintergrundbild, Fußzeile, Link-Knopf.</summary>
+    private static DiscordMessage NewMessage(BaseItem item, Configuration.PluginConfiguration config)
+    {
+        var message = new DiscordMessage
+        {
+            Color = JellyfinPurple,
+            PosterPath = item.GetImagePath(ImageType.Primary, 0),
+            BackdropPath = item.GetImagePath(ImageType.Backdrop, 0),
+            Footer = string.IsNullOrWhiteSpace(config.BotName) ? "Jellyfin" : $"Jellyfin · {config.BotName}",
+            Timestamp = DateTime.UtcNow
+        };
+
+        if (!string.IsNullOrWhiteSpace(config.ServerUrl))
+        {
+            message.Url = config.ServerUrl.TrimEnd('/') + "/web/index.html#/details?id=" + item.Id.ToString("N", CultureInfo.InvariantCulture);
+            message.ButtonLabel = "In Jellyfin ansehen";
+        }
+
         return message;
     }
 
@@ -290,12 +308,17 @@ public sealed class NotificationService : IHostedService, IDisposable
     {
         if (item.CommunityRating is float rating && rating > 0)
         {
-            message.Fields.Add(("Bewertung", $"⭐ {rating.ToString("0.0", CultureInfo.InvariantCulture)}/10", true));
+            message.Fields.Add(("⭐ Bewertung", $"{rating.ToString("0.0", CultureInfo.InvariantCulture)} / 10", true));
         }
 
         if (item.Genres is { Length: > 0 })
         {
-            message.Fields.Add(("Genre", string.Join(", ", item.Genres.Take(5)), true));
+            message.Fields.Add(("🎭 Genre", string.Join(", ", item.Genres.Take(4)), true));
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.OfficialRating))
+        {
+            message.Fields.Add(("🔞 FSK", item.OfficialRating!, true));
         }
     }
 
