@@ -159,6 +159,12 @@ public sealed class NotificationService : IHostedService, IDisposable
             return;
         }
 
+        var maxWait = TimeSpan.FromMinutes(Math.Clamp(config.MaxWaitMinutes, 0, 120));
+        if (maxWait > TimeSpan.Zero)
+        {
+            await WaitForMetadataAsync(series, movies, maxWait).ConfigureAwait(false);
+        }
+
         _log.LogInformation("EasyWebhook: sende jetzt ({Series} Serie(n), {Movies} Film(e))", series.Count, movies.Count);
 
         foreach (var (seriesId, batch) in series)
@@ -194,6 +200,47 @@ public sealed class NotificationService : IHostedService, IDisposable
                 _log.LogError(ex, "EasyWebhook: Senden für Film {Name} fehlgeschlagen", movie.Name);
             }
         }
+    }
+
+    /// <summary>
+    /// Wartet (höchstens maxWait), bis neue Serien/Filme Cover und Handlung haben.
+    /// Jellyfin lädt beides erst nach dem Anlegen aus dem Internet.
+    /// </summary>
+    private async Task WaitForMetadataAsync(Dictionary<Guid, SeriesBatch> series, List<Movie> movies, TimeSpan maxWait)
+    {
+        var started = DateTime.UtcNow;
+        var announced = false;
+
+        while (true)
+        {
+            var missing = series.Count(kv => kv.Value.SeriesAdded && _library.GetItemById(kv.Key) is BaseItem s && !HasMetadata(s))
+                + movies.Count(m => _library.GetItemById(m.Id) is BaseItem b && !HasMetadata(b));
+
+            if (missing == 0)
+            {
+                return;
+            }
+
+            if (DateTime.UtcNow - started >= maxWait)
+            {
+                _log.LogWarning("EasyWebhook: {Missing} Titel haben nach {Minutes} min noch kein Cover/keine Handlung – sende trotzdem", missing, (int)maxWait.TotalMinutes);
+                return;
+            }
+
+            if (!announced)
+            {
+                announced = true;
+                _log.LogInformation("EasyWebhook: warte auf Cover/Handlung von {Missing} Titel(n) (höchstens {Minutes} min)", missing, (int)maxWait.TotalMinutes);
+            }
+
+            await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+        }
+    }
+
+    private static bool HasMetadata(BaseItem item)
+    {
+        var poster = item.GetImagePath(ImageType.Primary, 0);
+        return !string.IsNullOrWhiteSpace(item.Overview) && File.Exists(poster ?? string.Empty);
     }
 
     private DiscordMessage? BuildSeriesMessage(Guid seriesId, SeriesBatch batch, Configuration.PluginConfiguration config)

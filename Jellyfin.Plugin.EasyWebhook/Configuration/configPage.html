@@ -29,6 +29,11 @@
                     <div class="fieldDescription">Erst wenn so lange nichts Neues dazukommt, wird gesendet. Verhindert Spam bei großen Importen.</div>
                 </div>
                 <div class="inputContainer">
+                    <label class="inputLabel inputLabelUnfocused" for="MaxWaitMinutes">Höchstens auf Cover/Handlung warten (Minuten, 0 = nicht warten)</label>
+                    <input id="MaxWaitMinutes" type="number" min="0" max="120" is="emby-input" />
+                    <div class="fieldDescription">Neue Serien und Filme werden erst gesendet, wenn Jellyfin Cover und Beschreibung geladen hat, spätestens nach dieser Zeit.</div>
+                </div>
+                <div class="inputContainer">
                     <label class="inputLabel inputLabelUnfocused" for="MaxOverviewLength">Maximale Länge der Handlung</label>
                     <input id="MaxOverviewLength" type="number" min="50" max="1500" is="emby-input" />
                 </div>
@@ -59,6 +64,7 @@
                     document.querySelector('#ServerUrl').value = c.ServerUrl || '';
                     document.querySelector('#BotName').value = c.BotName || 'Jellyfin';
                     document.querySelector('#QuietSeconds').value = c.QuietSeconds || 120;
+                    document.querySelector('#MaxWaitMinutes').value = (c.MaxWaitMinutes === undefined || c.MaxWaitMinutes === null) ? 10 : c.MaxWaitMinutes;
                     document.querySelector('#MaxOverviewLength').value = c.MaxOverviewLength || 350;
                     document.querySelector('#NotifyMovies').checked = c.NotifyMovies !== false;
                     Dashboard.hideLoadingMsg();
@@ -80,6 +86,8 @@
                     c.ServerUrl = document.querySelector('#ServerUrl').value.trim();
                     c.BotName = document.querySelector('#BotName').value.trim() || 'Jellyfin';
                     c.QuietSeconds = parseInt(document.querySelector('#QuietSeconds').value, 10) || 120;
+                    var w = parseInt(document.querySelector('#MaxWaitMinutes').value, 10);
+                    c.MaxWaitMinutes = isNaN(w) ? 10 : w;
                     c.MaxOverviewLength = parseInt(document.querySelector('#MaxOverviewLength').value, 10) || 350;
                     c.NotifyMovies = document.querySelector('#NotifyMovies').checked;
                     ApiClient.updatePluginConfiguration(pluginId, c).then(Dashboard.processPluginConfigurationUpdateResult);

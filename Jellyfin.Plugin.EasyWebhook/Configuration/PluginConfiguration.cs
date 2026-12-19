@@ -16,6 +16,9 @@ public class PluginConfiguration : BasePluginConfiguration
     /// <summary>Sekunden Ruhe, bevor gesammelte Neuzugänge gesendet werden.</summary>
     public int QuietSeconds { get; set; } = 120;
 
+    /// <summary>Höchstdauer (Minuten), die auf Cover/Handlung neuer Titel gewartet wird. 0 = nicht warten.</summary>
+    public int MaxWaitMinutes { get; set; } = 10;
+
     /// <summary>Auch neue Filme melden.</summary>
     public bool NotifyMovies { get; set; } = true;
 
