@@ -25,6 +25,12 @@ public sealed class NotificationService : IHostedService, IDisposable
 
     private Dictionary<Guid, SeriesBatch> _series = new();
     private List<Movie> _movies = new();
+
+    /// <summary>
+    /// Neue Folgen, nur als Id: Jellyfin 12 meldet sie, bevor Serie und Folgennummer eingetragen sind.
+    /// Beides wird deshalb erst kurz vor dem Senden gelesen.
+    /// </summary>
+    private HashSet<Guid> _episodes = new();
     private Timer? _timer;
 
     public NotificationService(
@@ -91,14 +97,18 @@ public sealed class NotificationService : IHostedService, IDisposable
                     case Series series:
                         GetBatch(series.Id).SeriesAdded = true;
                         break;
-                    case Season season when season.SeriesId != Guid.Empty:
-                        GetBatch(season.SeriesId).NewSeasons.Add(season.IndexNumber ?? 0);
+                    case Season season:
+                        var seasonSeriesId = season.SeriesId != Guid.Empty ? season.SeriesId : season.FindSeriesId();
+                        if (seasonSeriesId == Guid.Empty)
+                        {
+                            _log.LogWarning("EasyWebhook: Staffel '{Name}' übersprungen – gehört zu keiner Serie", season.Name);
+                            return;
+                        }
+
+                        GetBatch(seasonSeriesId).NewSeasons.Add(season.IndexNumber ?? 0);
                         break;
-                    case Episode episode when episode.SeriesId != Guid.Empty:
-                        GetBatch(episode.SeriesId).AddEpisode(
-                            episode.ParentIndexNumber ?? 0,
-                            episode.IndexNumber ?? 0,
-                            episode.Name);
+                    case Episode episode:
+                        _episodes.Add(episode.Id);
                         break;
                     case Movie movie when config.NotifyMovies:
                         _movies.Add(movie);
@@ -142,15 +152,30 @@ public sealed class NotificationService : IHostedService, IDisposable
 
     private async Task FlushAsync()
     {
+        try
+        {
+            await SendCollectedAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex)
+        {
+            _log.LogError(ex, "EasyWebhook: Fehler beim Zusammenstellen der Nachrichten");
+        }
+    }
+
+    private async Task SendCollectedAsync()
+    {
         Dictionary<Guid, SeriesBatch> series;
         List<Movie> movies;
+        HashSet<Guid> episodes;
 
         lock (_lock)
         {
             series = _series;
             movies = _movies;
+            episodes = _episodes;
             _series = new Dictionary<Guid, SeriesBatch>();
             _movies = new List<Movie>();
+            _episodes = new HashSet<Guid>();
         }
 
         var config = Plugin.Instance?.Configuration;
@@ -162,8 +187,11 @@ public sealed class NotificationService : IHostedService, IDisposable
         var maxWait = TimeSpan.FromMinutes(Math.Clamp(config.MaxWaitMinutes, 0, 120));
         if (maxWait > TimeSpan.Zero)
         {
-            await WaitForMetadataAsync(series, movies, maxWait).ConfigureAwait(false);
+            await WaitForMetadataAsync(series, movies, episodes, maxWait).ConfigureAwait(false);
         }
+
+        TakeLateEpisodesOfNewSeries(series, episodes);
+        AssignEpisodes(series, episodes);
 
         _log.LogInformation("EasyWebhook: sende jetzt ({Series} Serie(n), {Movies} Film(e))", series.Count, movies.Count);
 
@@ -203,10 +231,10 @@ public sealed class NotificationService : IHostedService, IDisposable
     }
 
     /// <summary>
-    /// Wartet (höchstens maxWait), bis neue Serien/Filme Cover und Handlung haben.
+    /// Wartet (höchstens maxWait), bis neue Serien/Filme Cover und Handlung und neue Folgen Nummer und Titel haben.
     /// Jellyfin lädt beides erst nach dem Anlegen aus dem Internet.
     /// </summary>
-    private async Task WaitForMetadataAsync(Dictionary<Guid, SeriesBatch> series, List<Movie> movies, TimeSpan maxWait)
+    private async Task WaitForMetadataAsync(Dictionary<Guid, SeriesBatch> series, List<Movie> movies, HashSet<Guid> episodes, TimeSpan maxWait)
     {
         var started = DateTime.UtcNow;
         var announced = false;
@@ -214,7 +242,8 @@ public sealed class NotificationService : IHostedService, IDisposable
         while (true)
         {
             var missing = series.Count(kv => kv.Value.SeriesAdded && _library.GetItemById(kv.Key) is BaseItem s && !HasMetadata(s))
-                + movies.Count(m => _library.GetItemById(m.Id) is BaseItem b && !HasMetadata(b));
+                + movies.Count(m => _library.GetItemById(m.Id) is BaseItem b && !HasMetadata(b))
+                + episodes.Count(id => _library.GetItemById(id) is Episode e && !IsReady(e));
 
             if (missing == 0)
             {
@@ -223,14 +252,14 @@ public sealed class NotificationService : IHostedService, IDisposable
 
             if (DateTime.UtcNow - started >= maxWait)
             {
-                _log.LogWarning("EasyWebhook: {Missing} Titel haben nach {Minutes} min noch kein Cover/keine Handlung – sende trotzdem", missing, (int)maxWait.TotalMinutes);
+                _log.LogWarning("EasyWebhook: {Missing} Titel haben nach {Minutes} min noch nicht alle Infos (Cover, Handlung, Folgennummer) – sende trotzdem", missing, (int)maxWait.TotalMinutes);
                 return;
             }
 
             if (!announced)
             {
                 announced = true;
-                _log.LogInformation("EasyWebhook: warte auf Cover/Handlung von {Missing} Titel(n) (höchstens {Minutes} min)", missing, (int)maxWait.TotalMinutes);
+                _log.LogInformation("EasyWebhook: warte auf Infos (Cover, Handlung, Folgennummer) von {Missing} Titel(n) (höchstens {Minutes} min)", missing, (int)maxWait.TotalMinutes);
             }
 
             await Task.Delay(TimeSpan.FromSeconds(30)).ConfigureAwait(false);
@@ -241,6 +270,59 @@ public sealed class NotificationService : IHostedService, IDisposable
     {
         var poster = item.GetImagePath(ImageType.Primary, 0);
         return !string.IsNullOrWhiteSpace(item.Overview) && File.Exists(poster ?? string.Empty);
+    }
+
+    /// <summary>Folge fertig eingelesen: Nummer bekannt und Titel mindestens einmal abgefragt.</summary>
+    private static bool IsReady(Episode episode) =>
+        episode.IndexNumber.HasValue && episode.DateLastRefreshed > DateTime.MinValue;
+
+    private static Guid SeriesIdOf(Episode episode) =>
+        episode.SeriesId != Guid.Empty ? episode.SeriesId : episode.FindSeriesId();
+
+    /// <summary>
+    /// Folgen einer neuen Serie, die erst während des Wartens dazukamen, stecken schon in deren Nachricht
+    /// (dort werden alle vorhandenen Folgen gezählt) und dürfen keine zweite auslösen.
+    /// </summary>
+    private void TakeLateEpisodesOfNewSeries(Dictionary<Guid, SeriesBatch> series, HashSet<Guid> episodes)
+    {
+        lock (_lock)
+        {
+            var late = _episodes
+                .Where(id => _library.GetItemById(id) is Episode e
+                    && series.TryGetValue(SeriesIdOf(e), out var batch)
+                    && batch.SeriesAdded)
+                .ToList();
+            _episodes.ExceptWith(late);
+            episodes.UnionWith(late);
+        }
+    }
+
+    /// <summary>Ordnet die gesammelten Folgen ihren Serien zu. Übersprungenes steht mit Grund im Log.</summary>
+    private void AssignEpisodes(Dictionary<Guid, SeriesBatch> series, HashSet<Guid> episodes)
+    {
+        foreach (var id in episodes)
+        {
+            if (_library.GetItemById(id) is not Episode episode)
+            {
+                _log.LogInformation("EasyWebhook: Folge {Id} übersprungen – inzwischen wieder entfernt", id);
+                continue;
+            }
+
+            var seriesId = SeriesIdOf(episode);
+            if (seriesId == Guid.Empty)
+            {
+                _log.LogWarning("EasyWebhook: Folge '{Name}' übersprungen – gehört zu keiner Serie ({Path})", episode.Name, episode.Path);
+                continue;
+            }
+
+            if (!series.TryGetValue(seriesId, out var batch))
+            {
+                batch = new SeriesBatch();
+                series[seriesId] = batch;
+            }
+
+            batch.AddEpisode(episode.ParentIndexNumber ?? 0, episode.IndexNumber, episode.Name);
+        }
     }
 
     private DiscordMessage? BuildSeriesMessage(Guid seriesId, SeriesBatch batch, Configuration.PluginConfiguration config)
@@ -380,7 +462,8 @@ public sealed class NotificationService : IHostedService, IDisposable
             {
                 foreach (var (number, name) in episodes)
                 {
-                    sb.Append(CultureInfo.InvariantCulture, $"S{season:00}E{number:00}");
+                    sb.Append(CultureInfo.InvariantCulture, $"S{season:00}");
+                    sb.Append(number < 0 ? "E??" : $"E{number:00}");
                     if (!string.IsNullOrWhiteSpace(name))
                     {
                         sb.Append(" – ").Append(name);
@@ -405,7 +488,8 @@ public sealed class NotificationService : IHostedService, IDisposable
 
     private static string FormatRanges(IEnumerable<int> numbers)
     {
-        var list = numbers.OrderBy(n => n).ToList();
+        var all = numbers.OrderBy(n => n).ToList();
+        var list = all.Where(n => n >= 0).ToList();
         var parts = new List<string>();
         var i = 0;
         while (i < list.Count)
@@ -422,6 +506,11 @@ public sealed class NotificationService : IHostedService, IDisposable
                 ? $"E{start:00}"
                 : $"E{start:00}–E{end:00}");
             i++;
+        }
+
+        if (all.Count > list.Count)
+        {
+            parts.Add($"{all.Count - list.Count} ohne Nummer");
         }
 
         return string.Join(", ", parts);
@@ -446,7 +535,8 @@ public sealed class NotificationService : IHostedService, IDisposable
 
         public SortedDictionary<int, SortedDictionary<int, string>> Episodes { get; } = new();
 
-        public void AddEpisode(int season, int number, string? name)
+        /// <summary>Folgen ohne Nummer bekommen negative Schlüssel, damit sie sich nicht gegenseitig überschreiben.</summary>
+        public void AddEpisode(int season, int? number, string? name)
         {
             if (!Episodes.TryGetValue(season, out var eps))
             {
@@ -454,7 +544,7 @@ public sealed class NotificationService : IHostedService, IDisposable
                 Episodes[season] = eps;
             }
 
-            eps[number] = name ?? string.Empty;
+            eps[number ?? Math.Min(0, eps.Count == 0 ? 0 : eps.Keys.First()) - 1] = name ?? string.Empty;
         }
     }
 }

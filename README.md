@@ -5,6 +5,7 @@ Jellyfin-Plugin (ab Jellyfin 12) für gruppierte Discord-Benachrichtigungen:
 - **Neue Serie** → Cover, Handlung, Bewertung, Genre, Anzahl Staffeln/Folgen
 - **Neue Staffel** → nur Cover + „Serie: Staffel N wurde ergänzt“
 - **Einzelne Folgen** → eine gesammelte Nachricht pro Serie
+- Serie, Nummer und Titel neuer Folgen werden erst kurz vor dem Senden gelesen, weil Jellyfin 12 sie nachträgt
 - Neuzugänge werden gesammelt und erst nach einer einstellbaren Ruhezeit gesendet (Standard 120 s)
 
 ## Installation
